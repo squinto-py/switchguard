@@ -3,6 +3,7 @@
 # - $ROOT/units/system and $ROOT/units/user.NAME hold one file for each unit, with "ACTIVE SUB" in it.
 # - $ROOT/transient holds one file for each unit that systemd-run made. A .service file has its process group in it.
 # - $ROOT/faults holds files that ask for a failure.
+# - $ROOT/timer-ends ends every timer at once, so that a test does not depend on the speed of the machine.
 set -euo pipefail
 name=${0##*/}
 units=$ROOT/units/system
@@ -26,6 +27,8 @@ systemctl() {
 		is-active)
 			# The only user manager that runs is the one of the current user, if the test gave them units.
 			if [[ "${args[1]}" == user@* ]]; then
+				! fault user-manager || return 1
+				echo "a state"
 				[ "${args[1]}" = "user@$(id -u).service" ] && [ -d "$ROOT/units/user.$(id -un)" ]
 			else
 				[ -e "$file" ] && [[ "$(<"$file")" == active* ]]
@@ -75,7 +78,7 @@ systemd_run() {
 		touch "$transient/$unit.timer"
 		# shellcheck disable=SC2016
 		env --default-signal=INT,TERM,HUP setsid bash -c '
-			while [ "$SECONDS" -lt "$1" ]; do
+			while [ "$SECONDS" -lt "$1" ] && [ ! -e "$ROOT/timer-ends" ]; do
 				[ -e "$2.timer" ] || exit 0
 				sleep 0.1
 			done
@@ -87,6 +90,7 @@ systemd_run() {
 		' _ "$timer" "$transient/$unit" "$@" >>"$ROOT/revert.log" 2>&1 </dev/null 8>&- 9>&- &
 		return 0
 	fi
+	[[ "$unit" != switchguard-activate-* ]] || while fault hold-activation; do sleep 0.1; done
 	# shellcheck disable=SC2016
 	env --default-signal=INT,TERM,HUP setsid bash -c '
 		echo $$ >"$1.service"
@@ -138,8 +142,9 @@ switch_to_configuration() {
 	fi
 	! { fault incompatible-init && [ "$1" = switch ]; } || return 100
 	if [ -e "$new/hangs" ]; then
-		# Holds the lock until something stops the unit, or the test is over.
-		while [ -e "$ROOT/run" ]; do sleep 0.1; done
+		# Holds the lock until something stops the unit, or the test is over. It ends at last, so that a broken
+		# switchguard fails a test and does not wait forever.
+		while [ -e "$ROOT/run" ] && [ "$SECONDS" -lt 25 ]; do sleep 0.1; done
 	fi
 	ln -sfn "$new" "$ROOT/run/current-system"
 	status=0

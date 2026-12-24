@@ -49,7 +49,7 @@ in
       default = "";
       example = "ping -c1 -W2 192.0.2.1";
       description = ''
-        A Bash command that must succeed after a switch. It runs as root and may run several times.
+        A Bash command that must succeed after a switch. It runs as root, and at least three times.
         It can use the programs in `environment.systemPackages`.
       '';
     };
@@ -57,7 +57,10 @@ in
     healthTimeout = mkOption {
       type = types.ints.positive;
       default = 60;
-      description = "Seconds that the new system has to become healthy after its activation ends.";
+      description = ''
+        Seconds from the end of the activation until the first good health check. Two more checks confirm it. Each run of
+        `healthCommand` can take this long.
+      '';
     };
 
     revertAfter = mkOption {
@@ -65,7 +68,7 @@ in
       default = 300;
       description = ''
         Seconds until the timer returns to the old system, counted from just before the activation starts.
-        The activation and the health check together must finish in this time.
+        The activation and three health checks together must finish in this time.
       '';
     };
 

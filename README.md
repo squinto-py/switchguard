@@ -71,6 +71,7 @@ Add the module to your flake.
 ```nix
 {
 	inputs.switchguard.url = "github:squinto-py/switchguard";
+	inputs.switchguard.inputs.nixpkgs.follows = "nixpkgs";
 
 	outputs = { self, nixpkgs, switchguard }: {
 		nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
@@ -114,7 +115,7 @@ sudo switchguard switch ./result
 | `rollback [--dry-run]` | Returns to the newest older generation that passes checks 1 and 3 below. It names the units that it stops |
 | `revert` | Runs a pending auto-revert now |
 
-`TOPLEVEL` is a built system, such as `./result`. Every command needs root.
+`TOPLEVEL` is a built system, such as `./result`. Every command needs root, except `--help` and `--version`.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -133,7 +134,7 @@ sudo switchguard switch ./result
 
 `approve` covers only the lost units. Nothing overrides the other two checks. If you want to remove switchguard or lower the level, use `nixos-rebuild switch`.
 
-An approval is for one commit, or for one store path if the system has no revision. It ends after the first healthy activation of that system.
+An approval is for one commit, or for one store path if the system has no revision. It ends after the first healthy activation of that system. Until then it is a file in `/var/lib/switchguard/approved`. Delete the file to take the approval back.
 
 ### How the auto-revert works
 
@@ -144,7 +145,9 @@ An approval is for one commit, or for one store path if the system has no revisi
 
 If the new system isn't healthy, switchguard returns at once. If switchguard itself is interrupted, killed or stuck, the timer returns. The way back also starts the services that ran before and don't run now.
 
-A system is healthy if no unit has newly failed, every unit in `healthUnits` is active, and `healthCommand` succeeds. A unit that had already failed before the switch doesn't count against the new system, unless it is in `healthUnits`. The list of `healthUnits` comes from the running system, so add a new service there one switch after you add the service.
+A system is healthy if no unit has newly failed, every unit in `healthUnits` is active, and `healthCommand` succeeds. A unit that had already failed before the switch doesn't count against the new system, unless it is in `healthUnits`. `healthTimeout` limits the time to the first good check. The two checks after it only confirm the first, so a `healthCommand` that takes 40 of 60 seconds can pass. Each of these two can take up to `healthTimeout` again. Set `revertAfter` high enough for the activation and all three checks, because the timer ends the switch in any case.
+
+The list of `healthUnits` comes from the running system, so add a new service there one switch after you add the service.
 
 ### Check the Git history as well
 
@@ -164,8 +167,8 @@ All options are under `programs.switchguard`.
 | `level` | `1` | The safety level of this configuration |
 | `healthUnits` | `[ ]` | System units that must be active after a switch |
 | `healthCommand` | `""` | A Bash command that must succeed after a switch. It runs as root, and at least three times |
-| `healthTimeout` | `60` | Seconds to become healthy after the activation ends |
-| `revertAfter` | `300` | Seconds until the timer returns, counted from the start. The activation and the health check must both fit |
+| `healthTimeout` | `60` | Seconds until the first good health check, counted from the end of the activation. It also limits each run of `healthCommand` |
+| `revertAfter` | `300` | Seconds until the timer returns, counted from the start. The activation and three health checks must all fit |
 | `ignoreUnits` | `[ ]` | Globs for units that may disappear or fail |
 | `users` | `[ ]` | Users whose `systemd.user` units are checked too, for loss and for failure |
 
@@ -178,6 +181,7 @@ All options are under `programs.switchguard`.
 - It doesn't undo what a new service did to its data, such as a database migration.
 - It doesn't cover a reboot. For a new kernel, or when NixOS asks you to use `nixos-rebuild boot`, run `switchguard check` first. A bad boot needs the boot menu.
 - The timer needs a working systemd. It isn't a hardware watchdog.
+- `rollback` has no timer and no health check. If the older system is broken too, use the boot menu.
 - `rollback` finds nothing until a second generation with switchguard exists.
 - It switches the machine it runs on. It doesn't deploy to others.
 
@@ -185,8 +189,8 @@ All options are under `programs.switchguard`.
 
 | Command | What it runs | Needs |
 | --- | --- | --- |
-| `tests/run.sh` | 60 tests of the script on a pretend host | Bash, Git, util-linux |
-| `tests/mutants.sh` | Undoes 49 safeguards one at a time, and checks that a test fails for each | The same |
+| `tests/run.sh` | 68 tests of the script on a pretend host | Bash, Git, util-linux |
+| `tests/mutants.sh` | Undoes 59 safeguards one at a time, and checks that a test fails for each | The same |
 | `nix flake check -L` | Both of these, the demo, and six scenarios on NixOS virtual machines | Nix, KVM |
 
 `tests/fakes/` holds the stand-ins for systemd and Nix.

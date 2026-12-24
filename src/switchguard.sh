@@ -5,6 +5,7 @@ set -euo pipefail
 trap '' PIPE  # a closed pipe must not kill this process, or a command that it runs, halfway
 umask 022
 
+VERSION=0.1.0
 ROOT=""  # prefix for every path below; only the tests set it
 POLL=2   # seconds between health checks, and between attempts to activate; only the tests change it
 # The configuration sets LEVEL, HEALTH_TIMEOUT, REVERT_AFTER, HEALTH_COMMAND, HEALTH_UNITS, IGNORE_UNITS and USERS.
@@ -23,8 +24,8 @@ RUN=$ROOT/run/switchguard
 # it, and a revert that claimed it renames it to $RUN/reverting-ID. The systemd units have the ID in their names too.
 ID=$(date +%s%N)
 
-usage() {
-	cat >&2 <<-'END' || true
+help() {
+	cat <<-'END' || true
 		usage: switchguard check  [--repo DIR] TOPLEVEL   run the checks and change nothing
 		       switchguard test   [--repo DIR] TOPLEVEL   activate until the next reboot
 		       switchguard switch [--repo DIR] TOPLEVEL   activate and make it the boot default
@@ -32,9 +33,10 @@ usage() {
 		       switchguard approve REVISION|TOPLEVEL      let one system drop running units, once
 		       switchguard rollback [--dry-run]           return to the newest older generation that passes
 		       switchguard revert                         run a pending auto-revert now
+		       switchguard --help | --version
 	END
-	exit 2
 }
+usage() { help >&2; exit 2; }
 # A closed terminal must not stop a switch, so a message that cannot be written is not an error.
 say() { echo "switchguard: $*" 2>/dev/null || true; }
 warn() { echo "switchguard: $*" >&2 || true; }
@@ -103,7 +105,19 @@ list_units() { # STATES [SYSTEMCTL-ARGUMENT...]; prints "UNIT SUB-STATE"
 	out=$(systemctl "$@" list-units --plain --no-legend --no-pager --full --state="$states") || return 1
 	awk 'NF { print $1, $4 }' <<<"$out"
 }
-user_manager_runs() { systemctl is-active -q "user@$(id -u -- "$1").service"; }
+# The IDs of USERS, from before a switch, because the new system can lack a user.
+declare -A uid=()
+look_up_users() {
+	local user
+	for user in "${USERS[@]}"; do uid[$user]=$(id -u -- "$user" 2>/dev/null) || true; done
+}
+user_manager_runs() { # USER; 1 means that it does not run, and 2 that there is no answer
+	local state
+	[ -n "${uid[$1]:-}" ] || return 2
+	! state=$(systemctl is-active "user@${uid[$1]}.service" 2>/dev/null) || return 0
+	[ -n "$state" ] || return 2
+	return 1
+}
 
 # Units that run now, that the running system declares, and that the new system does not.
 check_dropped() {
@@ -115,7 +129,10 @@ check_dropped() {
 		problems+=("could not list the running units")
 	fi
 	for user in "${USERS[@]}"; do
-		user_manager_runs "$user" || continue
+		user_manager_runs "$user" || {
+			[ $? = 1 ] || problems+=("could not find out whether the user manager of $user runs")
+			continue
+		}
 		if units=$(list_units active,reloading,activating --user -M "$user@"); then
 			find_dropped "$t" user "$user:" "$units"
 		else
@@ -201,17 +218,20 @@ lock() {
 # Run switch-to-configuration in its own unit, so that Ctrl-C or a lost connection cannot stop it halfway.
 # Its output goes to the journal, because writing to a closed terminal could stop it too.
 run_unit() { # NAME TOPLEVEL VERB [SYSTEMD-RUN-ARGUMENT...]
-	local name=$1 t=$2 verb=$3 unit rc start tries=0
+	local name=$1 t=$2 verb=$3 unit rc start tries=0 only_if=()
 	shift 3
+	# A revert first claims the switch, and then stops the units of the activation. One that starts later finds here that
+	# the switch is claimed. The unit checks that itself, because this process can be held up at any point before it.
+	# shellcheck disable=SC2016  # the unit expands these
+	[ "$armed" != 1 ] || only_if=("$BASH" -c '[ ! -e "$1" ] || exec "${@:2}"' _ "$RUN/pending-$ID")
 	while :; do
 		rc=0 start=$(date +%s) unit=switchguard-$name-$ID-$tries
 		systemd-run --unit="$unit" --collect --no-ask-password --quiet --wait --service-type=exec \
-			-E NIXOS_INSTALL_BOOTLOADER=0 "$@" -- "$t/bin/switch-to-configuration" "$verb" </dev/null 9>&- || rc=$?
+			-E NIXOS_INSTALL_BOOTLOADER=0 "$@" -- "${only_if[@]}" "$t/bin/switch-to-configuration" "$verb" </dev/null 9>&- || rc=$?
 		journalctl -q -o cat --no-pager -u "$unit.service" --since "@$start" || true
 		# 11 (EAGAIN) means that another switch-to-configuration holds the lock.
 		[ "$rc" = 11 ] && [ $((tries += 1)) -lt 60 ] || return "$rc"
 		sleep "$POLL"
-		! superseded || return "$rc"
 	done
 }
 
@@ -224,7 +244,7 @@ failed_units() {
 	all=$(list_units failed,auto-restart) || return 1
 	all=$(awk '{ print $1 }' <<<"$all")
 	for user in "${USERS[@]}"; do
-		user_manager_runs "$user" || continue
+		user_manager_runs "$user" || { [ $? = 1 ] || return 1; continue; }
 		units=$(list_units failed,auto-restart --user -M "$user@") || return 1
 		all+=$'\n'$(awk -v user="$user" 'NF { print user ":" $1 }' <<<"$units")
 	done
@@ -241,20 +261,24 @@ arm() {
 		|| die "could not protect $prev from the garbage collector; nothing changed"
 	list_units active >"$new/units" || die "could not list the running units; nothing changed"
 	for user in "${USERS[@]}"; do
-		! user_manager_runs "$user" || list_units active --user -M "$user@" >"$new/users/$user" \
+		user_manager_runs "$user" || {
+			[ $? = 1 ] || die "could not find out whether the user manager of $user runs; nothing changed"
+			continue
+		}
+		list_units active --user -M "$user@" >"$new/users/$user" \
 			|| die "could not list the running units of user $user; nothing changed"
 	done
 	mv -T "$new" "$RUN/pending-$ID"
 	if ! systemd-run --unit="switchguard-revert-$ID" --collect --quiet --on-active="$REVERT_AFTER" \
-		--timer-property=AccuracySec=1s --description="Return to $prev" -- "$SELF" revert "$ID"; then
+		--timer-property=AccuracySec=1s --description="Return to $prev" -- "$SELF" revert "$ID" 9>&-; then
 		rm -rf "$RUN/pending-$ID"
 		die "could not arm the auto-revert; nothing changed"
 	fi
 	armed=1
 }
 
-unhealthy_reasons() { # TOPLEVEL SECONDS-LEFT
-	local t=$1 unit failed
+unhealthy_reasons() { # TOPLEVEL SECONDS-FOR-THE-COMMAND
+	local t=$1 unit failed rc=0
 	[ "$(running)" = "$t" ] || echo "it is not the running system"
 	for unit in "${HEALTH_UNITS[@]}"; do
 		# Only an approved drop excuses a health unit.
@@ -269,33 +293,41 @@ unhealthy_reasons() { # TOPLEVEL SECONDS-LEFT
 	fi
 	# The output goes to a file, because writing to a closed terminal would make a good command fail. The output of
 	# a root command can be private, so only root can read the file.
+	rm -f "$RUN/health.log"
 	(umask 077; : >"$RUN/health.log")
-	[ -z "$HEALTH_COMMAND" ] \
-		|| env --default-signal=PIPE timeout -k 5 "$2" bash -c "$HEALTH_COMMAND" >"$RUN/health.log" 2>&1 </dev/null 9>&- \
-		|| echo "healthCommand failed"
+	[ -n "$HEALTH_COMMAND" ] || return 0
+	env --default-signal=PIPE timeout -k 5 "$2" bash -c "$HEALTH_COMMAND" >"$RUN/health.log" 2>&1 </dev/null 9>&- || rc=$?
+	case $rc in
+		0) ;;
+		124 | 137) echo "healthCommand failed: it did not finish in ${2}s" ;;
+		*) echo "healthCommand failed with status $rc" ;;
+	esac
 }
 
-# Healthy means three good checks in a row, because a crashing service can look active for a moment.
+# Healthy means three good checks in a row, because a crashing service can look active for a moment. The first of them
+# must end within HEALTH_TIMEOUT. The other two only confirm it, so each gets that long again. Otherwise a slow command
+# could never pass. The timer still limits all of it.
 healthy() { # TOPLEVEL
 	local good=0 reasons reason left end=$((SECONDS + HEALTH_TIMEOUT))
-	while ! superseded; do  # if a revert has started, the caller finds out as well
-		left=$((end - SECONDS))
+	while ! superseded; do
+		left=$((good > 0 ? HEALTH_TIMEOUT : end - SECONDS))
 		reasons=$(unhealthy_reasons "$1" $((left > 0 ? left : 1)))
 		! superseded || break
 		if [ -z "$reasons" ]; then
 			[ $((good += 1)) -lt 3 ] || return 0
 		else
 			good=0
-			if [ $SECONDS -ge $end ]; then
-				warn "unhealthy after ${HEALTH_TIMEOUT}s:"
-				while read -r reason; do detail "- $reason"; done <<<"$reasons"
-				[[ "$reasons" != *"healthCommand failed"* ]] \
-					|| awk '{ print "    healthCommand: " $0 }' "$RUN/health.log" >&2 || true
-				return 1
-			fi
 		fi
 		sleep "$POLL"
+		if [ $good = 0 ] && [ $SECONDS -ge $end ]; then
+			warn "unhealthy after ${HEALTH_TIMEOUT}s:"
+			while read -r reason; do detail "- $reason"; done <<<"$reasons"
+			[[ "$reasons" != *"healthCommand failed"* ]] \
+				|| awk '{ print "    healthCommand: " $0 }' "$RUN/health.log" >&2 || true
+			return 1
+		fi
 	done
+	return 1  # a revert has started, and the caller finds out as well
 }
 
 # Safe to run again: it activates the old system even if it already looks active, because an interrupted
@@ -349,6 +381,7 @@ set_profile() { # NIX-ENV-ARGUMENT...
 
 make_default() {
 	local t=$1
+	trap '' INT TERM HUP  # an interruption between the two steps would leave the boot loader behind the profile
 	if ! set_profile --set "$t" || ! run_unit boot "$t" boot; then
 		warn "$t is running, but the boot loader update failed; fix it, then run: switchguard commit"
 		exit 4
@@ -426,10 +459,13 @@ rollback() {
 		for problem in "${problems[@]}"; do detail "- $problem"; done
 	done
 	[ -n "$target" ] || die "no older generation passes; to override: nixos-rebuild switch --rollback, or the boot menu"
-	say "rolling back to generation $g, $target"
+	if [ "$1" = 1 ]; then say "would roll back to generation $g, $target"; else say "rolling back to generation $g, $target"; fi
 	check_dropped "$target"
 	[ ${#dropped[@]} = 0 ] || say "this stops running units: ${dropped[*]}"
+	# A rollback is a way out of trouble, so an incomplete list does not stop it.
+	for problem in "${problems[@]}"; do warn "$problem, so this list can be incomplete"; done
 	[ "$1" = 0 ] || return 0
+	trap '' INT TERM HUP  # if the activation fails, this process must put the profile back
 	set_profile --switch-generation "$g" || die "nothing changed"
 	run_unit rollback "$target" switch || rc=$?
 	if [ "$(running)" != "$target" ]; then
@@ -442,16 +478,21 @@ rollback() {
 	say "rolled back to generation $g"
 }
 
+case "${1:-}" in
+	--help | -h) help; exit ;;
+	--version) echo "switchguard $VERSION"; exit ;;
+esac
 armed=""  # 1 while this process has an auto-revert armed
 [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die "run as root"
 verb=${1:-}
 [ $# = 0 ] || shift
+look_up_users
 case "$verb" in
 	check | test | switch)
 		repo=""
 		if [ "${1:-}" = --repo ]; then
-			[ $# -ge 2 ] || usage
-			repo=$2
+			repo=${2:-}
+			[ -n "$repo" ] || usage  # an unset variable must not turn the check off
 			shift 2
 		fi
 		[ $# = 1 ] || usage
@@ -465,7 +506,12 @@ case "$verb" in
 		;;
 	approve)
 		[ $# = 1 ] || usage
-		if [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then key=$1; else key=$(toplevel "$1") key=${key##*/}; fi
+		if [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+			key=$1
+		else
+			[[ -e "$1" || ! "$1" =~ ^[0-9a-fA-F]{7,64}$ ]] || die "not a full lowercase commit hash of 40 or 64 characters: $1"
+			key=$(toplevel "$1") key=${key##*/}
+		fi
 		mkdir -p "$APPROVED"
 		: >"$APPROVED/$key"
 		say "$key may drop running units, until its first healthy activation"

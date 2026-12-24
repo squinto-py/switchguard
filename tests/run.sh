@@ -48,7 +48,7 @@ silent_about() { ! grep -qF -- "$1" "$ROOT/out" || fail "prints: $1"; }
 runs() { [ "$(readlink -f "$ROOT/run/current-system")" = "$1" ] || fail "${1##*/} is not running"; }
 default_is() { [ "$(readlink -f "$PROFILES/system")" = "$1" ] || fail "${1##*/} is not the boot default"; }
 active() { [[ "$(cat "$ROOT/units/${2:-system}/$1" 2>/dev/null)" == active* ]] || fail "$1 is not active"; }
-wait_for() { for _ in {1..100}; do ! "$@" || return 0; sleep 0.1; done; fail "timed out: $*"; }
+wait_for() { for _ in {1..600}; do ! "$@" || return 0; sleep 0.1; done; fail "timed out: $*"; }
 kill_during_health_check() { # starts a switch to $good and kills it where only the timer can still act
 	config "HEALTH_COMMAND='touch \"\$ROOT/checking\"; sleep 30'"
 	config "HEALTH_TIMEOUT=30"
@@ -58,6 +58,7 @@ kill_during_health_check() { # starts a switch to $good and kills it where only 
 	wait 2>/dev/null
 	runs "$good"
 }
+end_timer() { touch "$ROOT/timer-ends"; }
 returned() { [ -z "$(ls "$ROOT/transient")" ] && ! exists "$ROOT"/run/switchguard/*ing-*; }
 reverting() { exists "$ROOT"/run/switchguard/reverting-*; }
 exists() { [ -e "$1" ]; }  # for a glob. The Bash in the Nix sandbox has no `compgen`
@@ -137,6 +138,16 @@ test_user_units() {
 	config "IGNORE_UNITS=($me:notes.service)"
 	expect 0 passes -- check "$good"
 }
+test_refuses_when_a_user_manager_does_not_answer() {
+	user_units
+	fault user-manager
+	expect 3 "could not find out whether the user manager of $me runs" -- check "$good"
+	expect 2 "could not list the failed units" -- commit
+	rm "$ROOT/faults/user-manager"
+	expect 0 -- check "$good"
+	config "USERS=(no-such-user)"
+	expect 3 "could not find out whether the user manager of no-such-user runs" -- check "$good"
+}
 test_only_store_paths() {
 	cp -r "$good" "$ROOT/copy"
 	expect 2 "not a system in" -- switch "$ROOT/copy"
@@ -176,7 +187,8 @@ test_approve_a_system_without_a_revision() {
 test_approve_rejects_other_words() {
 	expect 2 -- approve main
 	expect 2 -- approve ../../x
-	expect 2 -- approve "${C:0:12}"
+	expect 2 "not a full lowercase commit hash" -- approve "${C:0:12}"
+	expect 2 "not a full lowercase commit hash" -- approve "${C^^}"
 }
 
 # --- Switch, health and revert ---
@@ -220,11 +232,25 @@ test_health_command() {
 	grep -qx "    healthCommand: looking" "$ROOT/out" || fail "the next message is on the same line"
 	[ "$(stat -c %a "$ROOT/run/switchguard/health.log")" = 600 ] || fail "other users can read the output"
 	rm "$ROOT/sick"
+	config "HEALTH_TIMEOUT=30"  # on a busy machine, one second can be too short
 	expect 0 -- switch "$good"
 }
-test_health_command_that_hangs() {
+test_slow_health_command_passes() {
 	config "HEALTH_COMMAND='sleep 3'"
-	expect 1 "healthCommand failed" -- switch "$good"
+	config "HEALTH_TIMEOUT=8"  # one run fits, and three do not
+	expect 0 "is healthy" -- switch "$good"
+	default_is "$good"
+}
+test_health_that_comes_too_late() {
+	config "HEALTH_COMMAND='[ -e \"\$ROOT/checked\" ] || { touch \"\$ROOT/checked\"; false; }'"
+	config "HEALTH_TIMEOUT=2"
+	config "POLL=3"
+	expect 1 "unhealthy after 2s" -- switch "$good"
+	runs "$base"
+}
+test_health_command_that_hangs() {
+	config "HEALTH_COMMAND='sleep 5'"
+	expect 1 "healthCommand failed: it did not finish in 1s" -- switch "$good"
 	runs "$base"
 }
 test_one_good_health_check_is_not_enough() {
@@ -279,9 +305,23 @@ test_does_not_activate_after_a_revert() {
 	wait
 	runs "$base"
 }
+test_a_late_activation_does_not_start_after_the_revert() {
+	# Something holds up the switch after it armed the timer. Meanwhile the timer returns to the old system.
+	fault hold-activation
+	switchguard switch "$good" >"$ROOT/out" 2>&1 &
+	wait_for grep -q "^systemd-run --unit=switchguard-activate" "$ROOT/log"
+	end_timer
+	wait_for grep -qs "returned to $base" "$ROOT/revert.log"
+	rm "$ROOT/faults/hold-activation"
+	wait "$!"
+	[ $? = 1 ] || fail "wrong exit status"
+	grep -q "the auto-revert has already started" "$ROOT/out" || fail "does not say what happened"
+	runs "$base"
+	default_is "$base"
+}
 test_hung_activation_is_stopped_at_the_deadline() {
 	touch "$good/hangs"
-	config "REVERT_AFTER=2"
+	(wait_for activation_runs; end_timer) &
 	config "HEALTH_COMMAND='touch \"\$ROOT/checked\"'"
 	expect 1 "the auto-revert has already started" -- switch "$good"
 	runs "$base"
@@ -292,7 +332,6 @@ test_hung_activation_is_stopped_at_the_deadline() {
 activation_runs() { exists "$ROOT"/transient/*activate*.service; }
 test_interrupted_switch_keeps_its_timer() {
 	touch "$good/hangs"
-	config "REVERT_AFTER=6"
 	setsid "$here/switchguard" switch "$good" >"$ROOT/out" 2>&1 &
 	wait_for activation_runs
 	kill -TERM -- "-$!"
@@ -300,6 +339,7 @@ test_interrupted_switch_keeps_its_timer() {
 	[ $? = 130 ] || fail "not interrupted"
 	grep -q "interrupted; the system returns" "$ROOT/out" || fail "does not say what happens"
 	activation_runs || fail "the activation stopped halfway"
+	end_timer
 	wait_for returned
 	runs "$base"
 }
@@ -371,6 +411,7 @@ closed_pipe() { # STATUS ARGUMENT...
 }
 test_closed_pipe_does_not_fail_the_health_command() {
 	config "HEALTH_COMMAND='set -e; echo looking; echo looking >&2'"
+	config "HEALTH_TIMEOUT=30"
 	closed_pipe 0 switch "$good"
 	default_is "$good"
 }
@@ -397,22 +438,22 @@ test_nothing_changes_without_a_timer() {
 	expect 0 -- switch "$good"
 }
 test_dead_man_after_a_kill() {
-	config "REVERT_AFTER=6"
 	kill_during_health_check
 	expect 2 "an auto-revert is pending" -- switch "$good"
 	expect 2 "an auto-revert is pending" -- commit
+	end_timer
 	wait_for returned
 	runs "$base"
 	default_is "$base"
 }
 test_no_commit_after_the_dead_man_started() {
-	# The dead-man runs during the third and last health check, after that check saw the new system.
-	cat >"$ROOT/health" <<-'END'
-		echo >>"$ROOT/checks"
-		[ "$(wc -l <"$ROOT/checks")" -lt 3 ] || "$SWITCHGUARD_SELF" revert
+	# The dead-man runs after the last health check, at the moment of the commit.
+	cat >"$ROOT/fakes/mv" <<-END
+		#!/usr/bin/env bash
+		[[ "\$*" != */done-* ]] || "$here/switchguard" revert
+		PATH=$PATH exec mv "\$@"
 	END
-	config "HEALTH_COMMAND='bash \"\$ROOT/health\"'"
-	config "HEALTH_TIMEOUT=20"
+	chmod +x "$ROOT/fakes/mv"
 	expect 1 "the auto-revert has already started; nothing was committed" -- switch "$good"
 	runs "$base"
 	default_is "$base"
@@ -480,6 +521,33 @@ test_rollback_says_what_it_stops() {
 	set_unit extra.service active running
 	expect 0 "this stops running units: extra.service" -- rollback --dry-run
 }
+test_rollback_says_when_it_cannot_list_units() {
+	expect 0 -- switch "$good"
+	fault list-units
+	expect 0 "would roll back to generation 1" "could not list the running units, so this list can be incomplete" -- rollback --dry-run
+	expect 0 "rolled back to generation 1" -- rollback
+	runs "$base"
+}
+finishes_after_a_signal() { # ARGUMENT... signals switchguard while it waits for the boot loader or the activation
+	hold_activation_lock
+	setsid "$here/switchguard" "$@" >"$ROOT/out" 2>&1 6>&- &
+	wait_for locked_out
+	kill -TERM -- "-$!"
+	flock -u 6
+	wait "$!" || fail "switchguard $*: exit $?"
+}
+test_signal_does_not_stop_a_rollback_halfway() {
+	expect 0 -- switch "$good"
+	finishes_after_a_signal rollback
+	runs "$base"
+	default_is "$base"
+}
+test_signal_does_not_stop_a_commit_halfway() {
+	expect 0 -- test "$good"
+	finishes_after_a_signal commit
+	default_is "$good"
+	[ "$(<"$ROOT/boot-default")" = "$good" ] || fail "no boot loader update"
+}
 test_failed_rollback_restores_the_profile() {
 	expect 0 -- switch "$good"
 	fault pre-switch-check
@@ -532,6 +600,7 @@ test_repo_ancestry() {
 	expect 3 "git could not compare" -- check --repo "$repo" "$good"
 	silent_about "does not contain the running revision"
 	expect 2 "no such repository" -- check --repo "$repo/missing" "$good"
+	expect 2 usage: -- check --repo "" "$good"
 	rm "$good/etc/switchguard/revision"
 	expect 3 "needs a revision stamp" -- check --repo "$repo" "$good"
 }
@@ -543,6 +612,16 @@ test_usage() {
 	expect 2 usage: -- switch "$good" "$good"
 	expect 2 usage: -- rollback 1
 	expect 2 usage: -- commit "$good"
+}
+test_help_and_version() {
+	expect 0 usage: -- --help
+	expect 0 "switchguard $(sed -n 's/^\tversion = "\(.*\)";$/\1/p; s/^  version = "\(.*\)";$/\1/p' ../nix/package.nix)" -- --version
+	# These two need no root. An empty ROOT turns on the check for root.
+	if [ "$(id -u)" != 0 ]; then
+		config "ROOT=''"
+		expect 0 usage: -- --help
+		expect 2 "run as root" -- check "$good"
+	fi
 }
 
 # --- Runner ---

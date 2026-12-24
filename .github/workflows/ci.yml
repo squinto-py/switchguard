@@ -11,19 +11,29 @@ permissions:
 jobs:
   offline:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck -x -P SCRIPTDIR src/*.sh tests/*.sh tests/fakes/* examples/*.sh
+      - run: shellcheck -x -P SCRIPTDIR src/*.sh tests/*.sh tests/fakes/* examples/*.sh docs/*.sh
       - run: tests/run.sh
       - run: tests/mutants.sh
       - run: examples/demo.sh
 
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - run: nix fmt -- --ci
+
   nixos:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +54,7 @@ jobs:
 
   gitleaks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:

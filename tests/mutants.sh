@@ -18,12 +18,13 @@ mutant() { # TEST TEXT REPLACEMENT
 	printf '%s\n' "${source/"$2"/"$3"}" >"$script"
 	mkdir "$tmp/$n"
 	(
-		# Some changed scripts wait forever, which counts as a failed test.
-		if TMPDIR=$tmp/$n SWITCHGUARD_SCRIPT=$script QUIET=1 timeout 20 tests/run.sh "$1" >/dev/null 2>&1; then
-			echo "SURVIVED $1: without $2"
-		else
-			echo "caught   $1"
-		fi >"$tmp/$n.result"
+		rc=0
+		TMPDIR=$tmp/$n SWITCHGUARD_SCRIPT=$script QUIET=1 timeout 60 tests/run.sh "$1" >/dev/null 2>&1 || rc=$?
+		case $rc in
+			0) echo "SURVIVED $1: without $2" ;;
+			124) echo "HUNG     $1: without $2" ;;
+			*) echo "caught   $1" ;;
+		esac >"$tmp/$n.result"
 	) &
 }
 
@@ -34,16 +35,24 @@ mutant test_masked_unit_counts_as_dropped '[ -s "$dir/$unit" ]' 'true'
 mutant test_template_instances '"$unit" == *@*.*' '"$unit" == ""'
 mutant test_restarting_unit_counts_as_running 'units=$(list_units active,reloading,activating);' 'units=$(list_units active);'
 mutant test_refuses_when_units_cannot_be_listed 'problems+=("could not list the running units")' ':'
+mutant test_refuses_when_a_user_manager_does_not_answer '[ -n "${uid[$1]:-}" ] || return 2' ''
+mutant test_refuses_when_a_user_manager_does_not_answer '[ -n "$state" ] || return 2' ''
+mutant test_refuses_when_a_user_manager_does_not_answer '[ $? = 1 ] || return 1; ' ''
 mutant test_only_store_paths '"${t%/*}" == "$STORE"' '-n "$t"'
 mutant test_approval_does_not_lower_the_floor 'if [ -n "$approval" ]; then' 'if [ -n "$approval" ]; then problems=()'
 mutant test_approve_a_revision_once '[ -z "$approval" ] || rm -f "$approval"' ':'
 mutant test_repo_ancestry '[ -z "${2:-}" ] || check_ancestry' 'true || check_ancestry'
+mutant test_repo_ancestry '[ -n "$repo" ] || usage' ':'
 mutant test_repo_ancestry '		1) problems+=' '		*) problems+='
 # Activation, health and revert
 mutant test_new_failure_reverts_and_old_failure_does_not 'comm -23 <(echo "$failed") <(echo "$failed_before")' 'echo "$failed"'
 mutant test_revert_ignores_pre_switch_checks '-E NIXOS_NO_CHECK=1' ''
 mutant test_revert_starts_services_that_the_bad_system_stopped 'start_missing "$from" system "$claimed/units"' ':'
 mutant test_waits_for_another_activation '[ "$rc" = 11 ]' 'false'
+mutant test_a_late_activation_does_not_start_after_the_revert '[ ! -e "$1" ] ||' ''
+mutant test_slow_health_command_passes 'good > 0 ? HEALTH_TIMEOUT : end' 'end'
+mutant test_health_that_comes_too_late '[ $good = 0 ] && [ $SECONDS -ge $end ]' '[ $good = 0 ] && [ $SECONDS -ge $((end + 9)) ]'
+mutant test_signal_does_not_stop_a_commit_halfway "trap '' INT TERM HUP  # an interruption" ': #'
 mutant test_no_commit_after_the_dead_man_started '|| ! mv -T "$RUN/pending-$ID" "$RUN/done-$ID" 2>/dev/null' ''
 mutant test_dead_man_after_a_kill '>"$RUN/health.log" 2>&1 </dev/null 9>&-' '>"$RUN/health.log" 2>&1 </dev/null'
 mutant test_dead_man_after_a_kill 'if exists "$RUN"/pending-*' 'if false'
@@ -54,7 +63,7 @@ mutant test_nothing_changes_without_a_timer '		rm -rf "$RUN/pending-$ID"
 ' ''
 mutant test_old_revert_does_not_touch_a_later_switch '"$RUN"/pending-${1:-*}' '"$RUN"/pending-*'
 mutant test_reverts_at_the_same_time 'flock 8' ':'
-mutant test_does_not_activate_after_a_revert '! superseded || return "$rc"' ':'
+mutant test_does_not_activate_after_a_revert '[ ! -e "$1" ] ||' ''
 mutant test_hung_activation_is_stopped_at_the_deadline 'systemctl stop "switchguard-activate-$id-*.service" 2>/dev/null || true' ':'
 mutant test_stops_checking_after_a_revert '! superseded || break' ':'
 mutant test_hung_activation_is_stopped_at_the_deadline 'while ! superseded; do' 'while :; do'
@@ -72,6 +81,8 @@ mutant test_closed_pipe "trap '' PIPE" ':'
 mutant test_closed_pipe 'detail() { echo "  $*" >&2 || true; }' 'detail() { echo "  $*" >&2; }'
 mutant test_user_units '! ignored "$3$unit"' '! ignored "$unit"'
 # rollback
+mutant test_signal_does_not_stop_a_rollback_halfway "trap '' INT TERM HUP  # if the activation" ': #'
+mutant test_rollback_says_when_it_cannot_list_units 'for problem in "${problems[@]}"; do warn' 'for problem in; do warn'
 mutant test_second_rollback_goes_further_back '[ "$g" -lt "$below" ] && ' ''
 mutant test_rollback_after_the_boot_menu_goes_to_an_older_generation 'below=$g; break' 'break'
 mutant test_rollback_after_test_returns_to_the_default 'below=$((n + 1))' 'below=$n'
@@ -84,5 +95,5 @@ mutant test_failed_rollback_restores_the_profile 'set_profile --switch-generatio
 
 wait
 cat "$tmp"/*.result
-! grep -q -e SURVIVED -e STALE "$tmp"/*.result || exit 1
+! grep -q -e SURVIVED -e HUNG -e STALE "$tmp"/*.result || exit 1
 echo "all $n mutants caught"
