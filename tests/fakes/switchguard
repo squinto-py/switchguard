@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The installed wrapper's job, for a pretend host: the fakes come first in PATH, and the configuration is $ROOT/config.
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export PATH=$ROOT/fakes:$PATH SWITCHGUARD_CONF=$ROOT/config SWITCHGUARD_SELF=$here/switchguard
+exec bash "${SWITCHGUARD_SCRIPT:-$here/../../src/switchguard.sh}" "$@"

@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Stand-ins for systemctl, systemd-run, journalctl, nix-env, nix-store and switch-to-configuration on a pretend host.
+# - $ROOT/units/system and $ROOT/units/user.NAME hold one file for each unit, with "ACTIVE SUB" in it.
+# - $ROOT/transient holds one file for each unit that systemd-run made. A .service file has its process group in it.
+# - $ROOT/faults holds files that ask for a failure.
+set -euo pipefail
+name=${0##*/}
+units=$ROOT/units/system
+transient=$ROOT/transient
+fault() { [ -e "$ROOT/faults/$1" ]; }
+echo "$name $*" >>"$ROOT/log"
+
+systemctl() {
+	local args=() states="" arg file active sub
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			-M) units=$ROOT/units/user.${2%@}; shift ;;
+			--state=*) states=,${1#--state=}, ;;
+			-*) ;;
+			*) args+=("$1") ;;
+		esac
+		shift
+	done
+	file=$units/${args[1]:-}
+	case "${args[0]}" in
+		is-active)
+			# The only user manager that runs is the one of the current user, if the test gave them units.
+			if [[ "${args[1]}" == user@* ]]; then
+				[ "${args[1]}" = "user@$(id -u).service" ] && [ -d "$ROOT/units/user.$(id -un)" ]
+			else
+				[ -e "$file" ] && [[ "$(<"$file")" == active* ]]
+			fi
+			;;
+		list-units)
+			! fault list-units || return 1
+			for file in "$units"/*; do
+				[ -e "$file" ] || continue
+				read -r active sub <"$file"
+				[[ "$states" != *",$active,"* && "$states" != *",$sub,"* ]] || echo "${file##*/} loaded $active $sub A unit"
+			done
+			;;
+		start) echo "active running" >"$file" ;;
+		stop)
+			! fault stop || return 0
+			for arg in "${args[@]:1}"; do
+				# shellcheck disable=SC2231  # the argument can be a glob
+				for file in "$transient"/$arg; do
+					[ -e "$file" ] || continue
+					[[ "$file" != *.service ]] || kill -TERM -- "-$(<"$file")" 2>/dev/null || true
+					rm -f "$file"
+				done
+			done
+			;;
+	esac
+}
+
+# A transient unit survives the systemd-run that started it, and two units cannot have the same name.
+systemd_run() {
+	local environment=() timer="" unit pid rc=0
+	while [ "$1" != -- ]; do
+		case "$1" in
+			-E) environment+=("$2"); shift ;;
+			--on-active=*) timer=${1#*=} ;;
+			--unit=*) unit=${1#*=} ;;
+		esac
+		shift
+	done
+	shift
+	if [ -e "$transient/$unit.service" ] || [ -e "$transient/$unit.timer" ]; then
+		echo "Unit $unit already exists" >&2
+		return 1
+	fi
+	if [ -n "$timer" ]; then
+		! fault arm || return 1
+		touch "$transient/$unit.timer"
+		# shellcheck disable=SC2016
+		env --default-signal=INT,TERM,HUP setsid bash -c '
+			while [ "$SECONDS" -lt "$1" ]; do
+				[ -e "$2.timer" ] || exit 0
+				sleep 0.1
+			done
+			mv "$2.timer" "$2.service" && echo $$ >"$2.service" || exit 0
+			unit=$2
+			shift 2
+			"$@"
+			rm -f "$unit.service"
+		' _ "$timer" "$transient/$unit" "$@" >>"$ROOT/revert.log" 2>&1 </dev/null 8>&- 9>&- &
+		return 0
+	fi
+	# shellcheck disable=SC2016
+	env --default-signal=INT,TERM,HUP setsid bash -c '
+		echo $$ >"$1.service"
+		unit=$1
+		shift
+		rc=0
+		"$@" || rc=$?
+		rm -f "$unit.service"
+		exit "$rc"
+	' _ "$transient/$unit" env "${environment[@]}" "$@" >"$ROOT/journal" 2>&1 </dev/null 8>&- 9>&- &
+	pid=$!
+	wait "$pid" || rc=$?
+	[ "$rc" != 143 ] || rc=0  # systemd counts SIGTERM as a clean exit
+	return "$rc"
+}
+
+# Stop the units that the new system changed or lacks, and start the ones that do not run.
+apply() { # system|user UNITS-DIRECTORY
+	local file unit
+	for file in "$old/etc/systemd/$1"/*; do
+		unit=${file##*/}
+		cmp -s "$file" "$new/etc/systemd/$1/$unit" || rm -f "$2/$unit"
+	done
+	for file in "$new/etc/systemd/$1"/*; do
+		[ -e "$file" ] || continue
+		unit=${file##*/}
+		if grep -q '^fails$' "$file"; then
+			echo "failed failed" >"$2/$unit"
+			echo "Failed to start $unit"
+		elif [ ! -e "$2/$unit" ]; then
+			echo "active running" >"$2/$unit"
+			echo "Started $unit"
+		fi
+	done
+	! grep -qs '^failed' "$2"/* || status=4
+}
+
+switch_to_configuration() {
+	local dir
+	new=$(cd "$(dirname "$0")/.." && pwd -P)
+	old=$(readlink -f "$ROOT/run/current-system")
+	exec 5>"$ROOT/switch-to-configuration.lock"
+	flock -n 5 || { echo "$name: locked" >>"$ROOT/log"; return 11; }
+	if fault pre-switch-check && [ "${NIXOS_NO_CHECK:-0}" != 1 ]; then return 1; fi
+	if [ "$1" != test ]; then
+		! fault boot-loader || return 1
+		echo "$new" >"$ROOT/boot-default"
+		[ "$1" != boot ] || return 0
+	fi
+	! { fault incompatible-init && [ "$1" = switch ]; } || return 100
+	if [ -e "$new/hangs" ]; then
+		# Holds the lock until something stops the unit, or the test is over.
+		while [ -e "$ROOT/run" ]; do sleep 0.1; done
+	fi
+	ln -sfn "$new" "$ROOT/run/current-system"
+	status=0
+	apply system "$units"
+	for dir in "$ROOT"/units/user.*; do
+		[ ! -d "$dir" ] || apply user "$dir"
+	done
+	return $status
+}
+
+case "$name" in
+	systemctl) systemctl "$@" ;;
+	systemd-run) systemd_run "$@" ;;
+	switch-to-configuration) switch_to_configuration "$@" ;;
+	journalctl) cat "$ROOT/journal" 2>/dev/null || true ;;
+	nix-store) ln -sfn "$2" "$4" ;;
+	nix-env)
+		profiles=$ROOT/nix/var/nix/profiles
+		echo "switching profile" >&2
+		if [ "$3" = --set ]; then
+			last=$(find "$profiles" -name 'system-*-link' | sed 's/.*system-\([0-9]*\)-link/\1/' | sort -n | tail -1)
+			[ "$(readlink -f "$profiles/system")" != "$4" ] || exit 0
+			ln -s "$4" "$profiles/system-$((last + 1))-link"
+			ln -sfn "system-$((last + 1))-link" "$profiles/system"
+		else
+			ln -sfn "system-$4-link" "$profiles/system"
+		fi
+		;;
+esac

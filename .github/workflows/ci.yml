@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck -x -P SCRIPTDIR src/*.sh tests/*.sh tests/fakes/* examples/*.sh
+      - run: tests/run.sh
+      - run: tests/mutants.sh
+      - run: examples/demo.sh
+
+  nixos:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        nixpkgs: [nixos-26.05, nixos-26.11]
+        check: [install, unit, vm-gate, vm-health, vm-killed, vm-interrupted, vm-hung, vm-commit]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Let the runner use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: cachix/install-nix-action@v32
+      - run: >
+          nix build --print-build-logs --no-link
+          --override-input nixpkgs github:NixOS/nixpkgs/${{ matrix.nixpkgs }}
+          .#checks.x86_64-linux.${{ matrix.check }}
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose
