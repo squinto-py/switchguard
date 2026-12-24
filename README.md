@@ -1,8 +1,30 @@
 # switchguard
 
-switchguard lets the running NixOS system decide whether the next one may replace it, and returns to the running one if the next one breaks.
+[![CI](https://github.com/squinto-py/switchguard/actions/workflows/ci.yml/badge.svg)](https://github.com/squinto-py/switchguard/actions/workflows/ci.yml)
+
+**Build NixOS from an old branch, and `nixos-rebuild switch` stops your backup timer without asking.**
+switchguard lets the running system decide whether the next one may replace it, and returns to the running one if the next one breaks.
+
+![switchguard refuses a system from the wrong branch. A second system passes the checks, then a service fails and switchguard is killed. The timer ends and the old system runs again.](docs/overview.svg)
 
 It is one Bash script and one NixOS module. It adds no packages that NixOS doesn't already have.
+
+## Quickstart
+
+Try it on any Linux, without NixOS and without root:
+
+```sh
+git clone https://github.com/squinto-py/switchguard
+cd switchguard
+examples/demo.sh
+```
+
+On NixOS, [add the module](#install), and then let the running system do every switch:
+
+```sh
+nixos-rebuild build --flake .#myhost
+sudo switchguard switch ./result
+```
 
 ## Why the check must be in the running system
 
@@ -40,13 +62,15 @@ switchguard: REFUSED nixos-wrong-branch
 
 The demo runs the real script against small stand-ins for systemd and Nix, in a temporary directory that it removes. To see the same on real NixOS virtual machines, run `nix flake check -L`. That needs KVM.
 
+To try other bad systems, open `docs/explorer.html` from your clone in a browser. You choose what is wrong with the next system, and it shows what switchguard does. It is one file and works offline.
+
 ## Install
 
-Add the module to your flake. Replace `OWNER` with the account that hosts this repository.
+Add the module to your flake.
 
 ```nix
 {
-	inputs.switchguard.url = "github:OWNER/switchguard";
+	inputs.switchguard.url = "github:squinto-py/switchguard";
 
 	outputs = { self, nixpkgs, switchguard }: {
 		nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
@@ -166,6 +190,8 @@ All options are under `programs.switchguard`.
 | `nix flake check -L` | Both of these, the demo, and six scenarios on NixOS virtual machines | Nix, KVM |
 
 `tests/fakes/` holds the stand-ins for systemd and Nix.
+
+`docs/record.sh` records the results in `docs/explorer.html` again. Run it after you change what switchguard prints.
 
 ## License
 

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 470" width="860" height="470" role="img" aria-labelledby="t d">
+<title id="t">How switchguard refuses a bad system and returns from a broken one</title>
+<desc id="d">A system from the wrong branch is refused: it has no safety level, does not contain switchguard, and drops running units. A second system passes the checks, then metrics.service fails and switchguard itself is killed. The auto-revert timer ends and the host returns to nixos-main. The boot default never changed.</desc>
+<style>
+svg{--bg:#e2ebf3;--ink:#0f2c44;--soft:#48657d;--track:#6d8ba4;--stop:#b3202e;--go:#13694b;--amber:#d08a1d;--card:#fafdff}
+@media (prefers-color-scheme:dark){svg{--bg:#12344f;--ink:#eaf3fa;--soft:#a9c4d9;--track:#7fa3be;--stop:#ff9a96;--go:#7fdcb5;--amber:#f7c25e;--card:#0b2539}}
+text{font:16px ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--ink)}
+.b{font-weight:650}.s{font-size:15px;fill:var(--soft)}.m{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.stop{fill:var(--stop)}.go{fill:var(--go)}
+.track{fill:none;stroke:var(--track);stroke-width:5;stroke-linejoin:round;stroke-linecap:round}
+.train{fill:var(--card);stroke:var(--ink);stroke-width:2}
+.post{stroke:var(--ink);stroke-width:4;stroke-linecap:round}
+.host{fill:var(--ink);stroke:var(--card);stroke-width:3}
+.tick{stroke:var(--soft);stroke-width:2}
+.x{animation:15s linear infinite}
+.in{animation-name:in}.no{animation-name:no}
+.host{transform:translate(812px,400px);animation-name:host}
+.e1{animation-name:e1}.e2{animation-name:e2}.e3{animation-name:e3}.e4{animation-name:e4}
+.fuse{fill:var(--amber);transform-origin:310px 0;transform:scaleX(0);animation-name:fuse}
+@keyframes in{0%{transform:translateX(-200px)}12%,100%{transform:none}}
+@keyframes no{0%,12%{opacity:0}15%,100%{opacity:1}}
+@keyframes host{0%,24%{transform:translate(60px,400px)}27%{transform:translate(120px,400px)}31%{transform:translate(200px,320px)}72%{transform:translate(680px,320px)}76%{transform:translate(760px,400px)}81%,100%{transform:translate(812px,400px)}}
+@keyframes fuse{0%,28%{transform:scaleX(1)}72%,100%{transform:scaleX(0)}}
+@keyframes e1{0%,35%{opacity:0}37%,100%{opacity:1}}
+@keyframes e2{0%,51%{opacity:0}53%,100%{opacity:1}}
+@keyframes e3{0%,71%{opacity:0}73%,100%{opacity:1}}
+@keyframes e4{0%,81%{opacity:0}84%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.x{animation:none}}
+</style>
+<rect width="860" height="470" rx="14" fill="var(--bg)"/>
+
+<text class="b" x="24" y="36">A system from the wrong branch</text>
+<path class="track" d="M24 112H356"/>
+<g class="x in"><rect class="train" x="138" y="93" width="176" height="38" rx="6"/><text class="m" x="226" y="117" text-anchor="middle">nixos-wrong-branch</text></g>
+<path class="post" d="M356 128V62"/><rect x="342" y="34" width="28" height="30" rx="8" fill="var(--ink)"/><circle cx="356" cy="49" r="9" fill="#ff5a57"/>
+<g class="x no"><text class="b stop" x="394" y="54">Refused. Nothing changed.</text>
+<text class="m" x="394" y="84">no safety level</text>
+<text class="m" x="394" y="107">does not contain switchguard</text>
+<text class="m" x="394" y="130">drops running units: backup.timer metrics.service</text></g>
+
+<path d="M24 172H836" stroke="var(--track)" opacity=".45"/>
+
+<text class="b" x="24" y="208">A system that passes the checks, then breaks</text>
+<path class="track" d="M24 400H836M120 400l80-80H680l80 80"/>
+<text class="m" x="24" y="432">nixos-main</text><text class="m" x="440" y="350" text-anchor="middle">nixos-broken</text>
+<g class="x e1"><path class="tick" d="M280 310V286"/><text class="b stop" x="280" y="258" text-anchor="middle">metrics.service</text><text class="s" x="280" y="278" text-anchor="middle">fails</text></g>
+<g class="x e2"><path class="tick" d="M460 310V286"/><text class="b stop" x="460" y="258" text-anchor="middle">switchguard</text><text class="s" x="460" y="278" text-anchor="middle">is killed</text></g>
+<g class="x e3"><path class="tick" d="M680 310V286"/><text class="b go" x="680" y="258" text-anchor="middle">The timer ends</text><text class="s" x="680" y="278" text-anchor="middle">and reverts</text></g>
+<rect x="310" y="362" width="260" height="10" rx="5" fill="var(--track)" opacity=".4"/><rect class="x fuse" x="310" y="362" width="260" height="10" rx="5"/>
+<text class="s" x="440" y="432" text-anchor="middle">Auto-revert timer</text><path class="tick" d="M440 376V414" stroke-dasharray="2 4"/>
+<g class="x e4"><text class="b go" x="836" y="432" text-anchor="end">nixos-main runs again</text><text class="s" x="836" y="454" text-anchor="end">The boot default never changed</text></g>
+<circle class="x host" r="12"/>
+</svg>

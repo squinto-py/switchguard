@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Choose what is wrong with the next NixOS system, and see what switchguard does.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>switchguard explorer</title>
+<style>
+:root{--bg:#e2ebf3;--panel:#fafdff;--ink:#0f2c44;--soft:#48657d;--track:#6d8ba4;--accent:#13694b;--stop:#b3202e;--go:#13694b;--amber:#d08a1d}
+@media (prefers-color-scheme:dark){:root{--bg:#12344f;--panel:#0b2539;--ink:#eaf3fa;--soft:#a9c4d9;--track:#7fa3be;--accent:#7fdcb5;--stop:#ff9a96;--go:#7fdcb5;--amber:#f7c25e}}
+form label{display:flex;gap:.6rem;align-items:baseline;padding:.3rem 0}
+form label:has(:disabled){opacity:.5;cursor:default}
+#never{min-height:1.5em;margin:.3rem 0 0;font-size:.93rem}
+svg{display:block;width:100%;height:auto}
+svg text{font:15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:var(--ink)}
+.rail{fill:none;stroke:var(--track);stroke-width:5;stroke-linejoin:round;stroke-linecap:round}
+.host{fill:var(--ink);stroke:var(--bg);stroke-width:3}
+.post{stroke:var(--ink);stroke-width:4;stroke-linecap:round}
+#lamp{fill:var(--soft)}.red #lamp{fill:#ff5a57}.green #lamp{fill:#3ddc97}
+#fuse{fill:var(--amber);transform-origin:160px 0;transform:scaleX(0)}
+#verdict{font-size:1.35rem;font-weight:680;letter-spacing:-.01em;margin:.9rem 0 .2rem;min-height:1.5em}
+.bad{color:var(--stop)}.good{color:var(--go)}
+#else{min-height:3em}
+dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.2rem 1rem;margin:0 0 1.2rem;padding:.8rem 0;border-block:1.5px solid var(--track)}
+dt{font-size:.93rem;color:var(--soft);grid-row:1;overflow-wrap:anywhere}dd{margin:0;font-weight:600;grid-row:2;overflow-wrap:anywhere}
+pre{min-height:15em}.k{color:var(--soft)}
+#again{margin-top:1rem}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:clamp(20px,4vw,48px) clamp(16px,4vw,40px)}
+h1{font-size:clamp(1.7rem,4.2vw,2.6rem);line-height:1.12;letter-spacing:-.02em;margin:0 0 .5rem;font-weight:680}
+h2{font-size:1.05rem;margin:0 0 .5rem}
+p{margin:0 0 1rem;max-width:66ch}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-size:.92em}
+pre{font-size:.86rem;line-height:1.55;margin:0;padding:16px 18px;background:var(--panel);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+fieldset{border:0;margin:0 0 1.4rem;padding:0;min-width:0}legend{font-weight:650;padding:0;margin-bottom:.4rem}
+label{cursor:pointer}input{accent-color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button{font:inherit;font-weight:600;color:var(--bg);background:var(--ink);border:0;border-radius:6px;padding:.5rem .9rem;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+.soft{color:var(--soft)}.note{font-size:.93rem;color:var(--soft);margin-top:1.8rem}
+.cols{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(24px,4vw,52px);margin-top:1.8rem}
+@media (max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>May this system replace the running one?</h1>
+<p>The host runs <code>nixos-main</code> at safety level 2. Choose what is wrong with <code>nixos-next</code>. The running system decides, and the timer brings it back if the next one breaks.</p>
+<div class="cols">
+<form id="form">
+<fieldset><legend>Safety level of the next system</legend>
+<label><input type="radio" name="level" value="2">2, the same as now</label>
+<label><input type="radio" name="level" value="1">1, from an older branch</label>
+<label><input type="radio" name="level" value="none" checked>Missing</label></fieldset>
+<fieldset><legend>What it contains</legend>
+<label><input type="checkbox" name="guard">Contains switchguard</label>
+<label><input type="checkbox" name="drop" checked><span>Drops <code>backup.timer</code>, which runs now</span></label>
+<label><input type="checkbox" name="approved">You approved its commit</label></fieldset>
+<fieldset><legend>What happens during the switch</legend>
+<label><input type="checkbox" name="breaks"><span><code>metrics.service</code> fails to start</span></label>
+<label><input type="checkbox" name="killed">switchguard is killed halfway</label>
+<p id="never" class="soft"></p></fieldset>
+</form>
+<section>
+<svg id="stage" viewBox="0 0 480 186" aria-hidden="true">
+<path class="rail" d="M8 146H472M84 146l60-76H472M344 70l60 76"/>
+<text x="8" y="176">nixos-main</text><text x="472" y="50" text-anchor="end">nixos-next</text>
+<path class="post" d="M70 136V96"/><rect x="58" y="70" width="24" height="26" rx="7" fill="var(--ink)"/><circle id="lamp" cx="70" cy="83" r="8"/>
+<rect x="160" y="96" width="170" height="9" rx="4" fill="var(--track)" opacity=".4"/><rect id="fuse" x="160" y="96" width="170" height="9" rx="4"/>
+<text x="245" y="126" text-anchor="middle">revert timer</text>
+<circle class="host" r="11"/>
+</svg>
+<p id="verdict" aria-live="polite"></p>
+<p id="else" class="soft"></p>
+<dl><dt>Running system</dt><dd id="running"></dd><dt>Boot default</dt><dd id="boot"></dd><dt>metrics.service</dt><dd id="metrics"></dd></dl>
+<pre id="term"></pre>
+<button type="button" id="again">Run the switch again</button>
+</section>
+</div>
+<p class="note">Every line that switchguard prints here is real output. <code>docs/record.sh</code> ran the real script for each choice on a pretend host, with small stand-ins for systemd and Nix. The timer took 6 seconds there. Its default is 300 seconds.</p>
+</main>
+<!-- docs/record.sh writes this block. -->
+<script type="application/json" id="data">
+{
+"1-00000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"1-00100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"1-01000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2","  - does not contain switchguard, so nothing would check the switch after it","  - drops running units: backup.timer"], "end": "nixos-main nixos-main active"},
+"1-01100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"1-10000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2"], "end": "nixos-main nixos-main active"},
+"1-10100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2"], "end": "nixos-main nixos-main active"},
+"1-11000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2","  - drops running units: backup.timer"], "end": "nixos-main nixos-main active"},
+"1-11100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: REFUSED nixos-next","  - safety level 1 is below the running level 2"], "end": "nixos-main nixos-main active"},
+"2-00000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"2-00100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"2-01000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - does not contain switchguard, so nothing would check the switch after it","  - drops running units: backup.timer"], "end": "nixos-main nixos-main active"},
+"2-01100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: REFUSED nixos-next","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"2-10000": {"exit": 0, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","switchguard: nixos-next is healthy","switchguard: nixos-next is the boot default"], "end": "nixos-next nixos-next active"},
+"2-10001": {"exit": 137, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s"], "killed": "nixos-next nixos-main active", "timer": ["switchguard: returning to nixos-main","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-10010": {"exit": 1, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","Failed to start metrics.service","switchguard: unhealthy after 1s:","  - metrics.service failed","switchguard: returning to nixos-main","Started metrics.service","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-10011": {"exit": 137, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","Failed to start metrics.service"], "killed": "nixos-next nixos-main failed", "timer": ["switchguard: returning to nixos-main","Started metrics.service","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-10100": {"exit": 0, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","switchguard: nixos-next is healthy","switchguard: nixos-next is the boot default"], "end": "nixos-next nixos-next active"},
+"2-10101": {"exit": 137, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s"], "killed": "nixos-next nixos-main active", "timer": ["switchguard: returning to nixos-main","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-10110": {"exit": 1, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","Failed to start metrics.service","switchguard: unhealthy after 1s:","  - metrics.service failed","switchguard: returning to nixos-main","Started metrics.service","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-10111": {"exit": 137, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","Failed to start metrics.service"], "killed": "nixos-next nixos-main failed", "timer": ["switchguard: returning to nixos-main","Started metrics.service","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-11000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - drops running units: backup.timer","  To drop these units on purpose: switchguard approve bbbbbbb"], "end": "nixos-main nixos-main active"},
+"2-11100": {"exit": 0, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","switchguard: nixos-next is healthy","switchguard: nixos-next is the boot default"], "end": "nixos-next nixos-next active"},
+"2-11101": {"exit": 137, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s"], "killed": "nixos-next nixos-main active", "timer": ["switchguard: returning to nixos-main","Started backup.timer","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-11110": {"exit": 1, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","Failed to start metrics.service","switchguard: unhealthy after 1s:","  - metrics.service failed","switchguard: returning to nixos-main","Started backup.timer","Started metrics.service","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"2-11111": {"exit": 137, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: activating nixos-next; without proof of health, the system returns to nixos-main in 6s","Failed to start metrics.service"], "killed": "nixos-next nixos-main failed", "timer": ["switchguard: returning to nixos-main","Started backup.timer","Started metrics.service","switchguard: returned to nixos-main"], "end": "nixos-main nixos-main active"},
+"none-00000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"none-00100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"none-01000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid","  - does not contain switchguard, so nothing would check the switch after it","  - drops running units: backup.timer"], "end": "nixos-main nixos-main active"},
+"none-01100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid","  - does not contain switchguard, so nothing would check the switch after it"], "end": "nixos-main nixos-main active"},
+"none-10000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid"], "end": "nixos-main nixos-main active"},
+"none-10100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid"], "end": "nixos-main nixos-main active"},
+"none-11000": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid","  - drops running units: backup.timer"], "end": "nixos-main nixos-main active"},
+"none-11100": {"exit": 3, "out": ["switchguard: checking nixos-next against safety level 2","switchguard: drops running units, approved for bbbbbbb: backup.timer","switchguard: REFUSED nixos-next","  - no safety level: etc/switchguard/level is missing or invalid"], "end": "nixos-main nixos-main active"}
+}
+</script>
+<script>
+const runs = JSON.parse(document.getElementById("data").textContent)
+const $ = s => document.querySelector(s)
+const form = $("#form"), host = $(".host"), stage = $("#stage"), fuse = $("#fuse")
+const still = matchMedia("(prefers-reduced-motion: reduce)")
+const at = {start: [36, 146], points: [84, 146], up: [144, 70], broken: [200, 70], back: [344, 70], down: [404, 146], main: [446, 146], next: [446, 70]}
+let current = 0 // a new run stops the one before it
+
+const wait = ms => new Promise(done => setTimeout(done, still.matches ? 0 : ms))
+function status(text) {
+  const [running, boot, metrics] = text.split(" ")
+  for (const [id, value] of Object.entries({running, boot, metrics})) $("#" + id).textContent = value
+  $("#metrics").className = metrics === "active" ? "" : "bad"
+}
+function print(lines) {
+  for (const text of lines) {
+    const line = document.createElement("span")
+    line.textContent = text + "\n"
+    line.className = /REFUSED|unhealthy|Failed|failed|killed/.test(text) ? "bad" : /healthy|returned|boot default/.test(text) ? "good" : /^\$/.test(text) ? "k" : ""
+    $("#term").append(line)
+  }
+}
+function verdict(text, good) {
+  $("#verdict").textContent = text
+  $("#verdict").className = good ? "good" : "bad"
+}
+function move(names, duration) {
+  const path = names.map(n => `translate(${at[n][0]}px,${at[n][1]}px)`)
+  host.style.transform = path.at(-1)
+  if (!still.matches) host.animate({transform: path}, {duration})
+  return wait(duration)
+}
+function burn(from, to, duration) {
+  fuse.style.transform = `scaleX(${to})`
+  if (!still.matches) fuse.animate({transform: [`scaleX(${from})`, `scaleX(${to})`]}, {duration})
+}
+
+async function play() {
+  const me = ++current, stale = () => me !== current
+  const on = name => form.elements[name].checked
+  const level = form.elements.level.value
+  const refused = level !== "2" || !on("guard") || (on("drop") && !on("approved"))
+  for (const name of ["breaks", "killed"]) form.elements[name].disabled = refused
+  $("#never").textContent = refused ? "A refused system never starts, so these don't matter." : ""
+  const breaks = !refused && on("breaks"), killed = !refused && on("killed")
+  const run = runs[`${level}-` + [on("guard"), on("drop"), on("approved"), breaks, killed].map(Number).join("")]
+
+  for (const e of [host, fuse]) e.getAnimations().forEach(a => a.cancel())
+  stage.setAttribute("class", "")
+  $("#term").replaceChildren()
+  $("#verdict").textContent = $("#else").textContent = ""
+  fuse.style.transform = "scaleX(0)"
+  status("nixos-main nixos-main active")
+  print(["$ switchguard switch ./result"])
+  host.style.transform = `translate(${at.start.map(n => n + "px")})`
+  await wait(350)
+  if (stale()) return
+
+  if (refused) {
+    stage.setAttribute("class", "red")
+    print(run.out)
+    status(run.end)
+    verdict("Refused. Nothing changed.", false)
+    $("#else").textContent = "nixos-rebuild switch has no such check. It would switch" + (on("drop") ? " and stop backup.timer." : ".")
+    return
+  }
+  const armed = run.out.findIndex(l => l.includes("activating")) + 1
+  stage.setAttribute("class", "green")
+  print(run.out.slice(0, armed))
+  burn(1, .8, 1100)
+  await move(["start", "points", "up", "broken"], 1100)
+  if (stale()) return
+  status(run.killed || `nixos-next nixos-main ${breaks ? "failed" : "active"}`)
+  const rest = run.out.slice(armed), back = rest.findIndex(l => l.includes("returning"))
+
+  if (!killed && !breaks) {
+    burn(.8, .6, 900)
+    await move(["broken", "back"], 900)
+    if (stale()) return
+    fuse.style.transform = "scaleX(0)"
+    print(rest)
+    status(run.end)
+    verdict("Healthy, so it is the boot default now.", true)
+    move(["back", "next"], 500)
+    return
+  }
+  print(killed ? rest.concat("(switchguard is killed)") : rest.slice(0, back))
+  verdict(killed ? "switchguard is dead. The timer still runs." : "Unhealthy, so the old system returns at once.", false)
+  burn(.8, killed ? 0 : .5, killed ? 2600 : 1200)
+  await move(["broken", "back"], killed ? 2600 : 1200)
+  if (stale()) return
+  fuse.style.transform = "scaleX(0)"
+  print(killed ? run.timer : rest.slice(back))
+  await move(["back", "down", "main"], 800)
+  if (stale()) return
+  status(run.end)
+  verdict(killed ? "The timer brought nixos-main back." : "nixos-main is back.", true)
+  $("#else").textContent = "The boot default never changed. " + (breaks ? "nixos-rebuild switch reports the failure and stays on the broken system." : "Without proof of health, a system doesn't stay.")
+}
+form.addEventListener("change", play)
+$("#again").addEventListener("click", play)
+play()
+</script>
+</body>
+</html>
