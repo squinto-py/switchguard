@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="The running NixOS system decides whether the next one may replace it.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:">
+<link rel="icon" href="data:,">
+<title>switchguard</title>
+<style>
+:root{--bg:#e2ebf3;--panel:#fafdff;--ink:#0f2c44;--soft:#48657d;--accent:#13694b;}
+@media (prefers-color-scheme:dark){:root{--bg:#12344f;--panel:#0b2539;--ink:#eaf3fa;--soft:#a9c4d9;--accent:#7fdcb5;}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:clamp(20px,5vw,56px) clamp(16px,4vw,40px)}
+h1{font-size:clamp(1.7rem,4.2vw,2.6rem);line-height:1.12;letter-spacing:-.02em;margin:0 0 .6rem;font-weight:680}
+.name{color:var(--soft);font-weight:650;margin:0 0 .4rem}
+p{margin:0 0 1.2rem;max-width:66ch}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-size:.92em}
+pre{font-size:.86rem;line-height:1.55;margin:0;padding:16px 18px;background:var(--panel);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+img{display:block;width:100%;height:auto;margin:1.6rem 0}
+a{color:var(--accent)}
+.go{display:flex;flex-wrap:wrap;gap:.8rem 1.4rem;align-items:center}
+.go a:first-child{color:var(--bg);background:var(--ink);border-radius:6px;padding:.5rem .9rem;font-weight:600;text-decoration:none}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<p class="name">switchguard</p>
+<h1>The running NixOS system decides whether the next one may replace it</h1>
+<p>switchguard refuses a system that lost your units or its own safety checks. If the next system breaks, a timer returns to the running one.</p>
+<p class="go"><a href="explorer.html">Try a bad switch</a> <a href="https://github.com/squinto-py/switchguard">Source and README</a></p>
+<img src="overview.svg" alt="switchguard refuses a system from the wrong branch. A second system passes the checks, then a service fails and switchguard is killed. The timer ends and the old system runs again.">
+<pre>git clone https://github.com/squinto-py/switchguard
+cd switchguard
+examples/demo.sh     # needs no NixOS and no root</pre>
+</main>
+</body>
+</html>
