@@ -365,6 +365,7 @@ closed_pipe() { # STATUS ARGUMENT...
 	local want=$1
 	shift
 	# The Nix sandbox ignores SIGPIPE, and a login shell does not.
+	# shellcheck disable=SC2216  # true closes the pipe on purpose, so switchguard writes into a closed pipe
 	(sleep 0.3; env --default-signal=PIPE "$here/switchguard" "$@" 2>&1; echo $? >"$ROOT/status") | true
 	[ "$(<"$ROOT/status")" = "$want" ] || fail "switchguard $*: exit $(<"$ROOT/status"), expected $want"
 }

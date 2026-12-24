@@ -417,7 +417,7 @@ rollback() {
 	done
 	for g in $generations; do
 		t=$(readlink -f "$PROFILES/system-$g-link" 2>/dev/null) || continue
-		[ "$g" -lt "$below" ] && [ "$t" != "$now" ] || continue
+		if [ "$g" -ge "$below" ] || [ "$t" = "$now" ]; then continue; fi
 		problems=()
 		check_floor "$t"
 		if [ ${#problems[@]} = 0 ]; then target=$t; break; fi
