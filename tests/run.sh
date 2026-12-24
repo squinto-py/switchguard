@@ -449,7 +449,7 @@ test_dead_man_after_a_kill() {
 test_no_commit_after_the_dead_man_started() {
 	# The dead-man runs after the last health check, at the moment of the commit.
 	cat >"$ROOT/fakes/mv" <<-END
-		#!/usr/bin/env bash
+		#!$BASH
 		[[ "\$*" != */done-* ]] || "$here/switchguard" revert
 		PATH=$PATH exec mv "\$@"
 	END
